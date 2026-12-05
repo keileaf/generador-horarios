@@ -1,11 +1,17 @@
 /**
  * Puerta HTTP para la interfaz publicada en GitHub Pages.
- * Agrega este archivo al proyecto de Apps Script de la hoja "Generador de horarios V02".
  * Reutiliza api(action, p) de Código.gs: mismas validaciones, permisos, candados y auditoría.
  *
  * La página envía POST con Content-Type text/plain y cuerpo {"action": "...", "p": {...}}.
  * Responde JSON {ok:true, data} o {ok:false, error}.
+ *
+ * Además atiende el restablecimiento de contraseña por correo:
+ *   resetRequest {username}            → envía un enlace al correo registrado de la cuenta.
+ *   resetConfirm {resetToken,salt,proof} → guarda la contraseña nueva y cierra las sesiones.
  */
+const APP_URL_ = 'https://keileaf.github.io/generador-horarios/';
+const RESET_TTL_S_ = 1800;       // El enlace vence en 30 minutos.
+const RESET_COOLDOWN_S_ = 300;   // Máximo un correo cada 5 minutos por cuenta.
 const API_HTTP_BLOCKED_ = ['setup', 'recover']; // Solo desde el menú privado de la hoja.
 
 function doPost(e) {
@@ -15,10 +21,84 @@ function doPost(e) {
     if (!raw || raw.length > 6000000) throw Error('Solicitud vacía o demasiado grande.');
     const body = JSON.parse(raw);
     const action = String(body && body.action || '');
+    const p = body.p && typeof body.p === 'object' ? body.p : {};
     if (API_HTTP_BLOCKED_.indexOf(action) >= 0) out = {ok: false, error: 'Operación no disponible desde la web.'};
-    else out = api(action, body.p && typeof body.p === 'object' ? body.p : {});
+    else if (action === 'resetRequest') out = resetRequest_(p);
+    else if (action === 'resetConfirm') out = resetConfirm_(p);
+    else out = api(action, p);
   } catch (err) {
     out = {ok: false, error: 'Solicitud inválida.'};
   }
   return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function email_(v) {
+  v = String(v || '').trim().toLowerCase();
+  require_(v === '' || (v.length <= 254 && /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]+$/.test(v)), 'Correo inválido.');
+  return v;
+}
+
+/** Responde siempre lo mismo, exista o no la cuenta, para no revelar usuarios. */
+function resetRequest_(p) {
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(30000);
+    const name = username_(p.username);
+    rate_(name, false);
+    const db = read_(), u = db.users.find(x => x.username === name);
+    const cache = CacheService.getScriptCache();
+    if (u && u.active === true && u.email) {
+      const cooldown = 'reset-sent:' + hmac_(u.id);
+      if (!cache.get(cooldown)) {
+        const token = uuid_() + uuid_();
+        cache.put('reset:' + hmac_(token), JSON.stringify({uid: u.id, version: Number(u.version)}), RESET_TTL_S_);
+        cache.put(cooldown, '1', RESET_COOLDOWN_S_);
+        const link = APP_URL_ + '#reset=' + token;
+        const nombre = String(u.name).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+        MailApp.sendEmail({
+          to: u.email,
+          subject: 'Restablecer tu contraseña · Gestión de Horarios',
+          name: 'Gestión de Horarios · Colegio La Paz',
+          body: 'Hola ' + u.name + ',\n\nRecibimos una solicitud para restablecer la contraseña de tu cuenta "' + u.username +
+            '".\n\nAbre este enlace para crear una nueva (vence en 30 minutos):\n' + link +
+            '\n\nSi no fuiste tú, ignora este correo: tu contraseña actual sigue funcionando.',
+          htmlBody: '<div style="font:15px/1.5 Arial,sans-serif;color:#1f2a3c;max-width:520px">' +
+            '<img src="' + APP_URL_ + 'assets/img/logo.png" alt="Colegio La Paz" height="56" style="display:block;height:56px;margin:0 0 12px">' +
+            '<div style="border-top:3px solid #c8102e;padding-top:14px">' +
+            '<h2 style="font-family:Georgia,serif;font-weight:400;color:#1b3260;margin:0 0 12px">Restablecer contraseña</h2>' +
+            '<p>Hola ' + nombre + ',</p><p>Recibimos una solicitud para restablecer la contraseña de tu cuenta <b>' + u.username + '</b>.</p>' +
+            '<p><a href="' + link + '" style="display:inline-block;background:#1b3260;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:bold">Crear contraseña nueva</a></p>' +
+            '<p style="color:#536978;font-size:13px">El enlace vence en 30 minutos y solo funciona una vez. Si no fuiste tú, ignora este correo: tu contraseña actual sigue funcionando.</p></div></div>'
+        });
+      }
+    }
+    return {ok: true, data: true};
+  } catch (e) {
+    return {ok: false, error: e.message || 'No se pudo enviar el correo.'};
+  } finally {
+    if (lock.hasLock()) lock.releaseLock();
+  }
+}
+
+function resetConfirm_(p) {
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(30000);
+    require_(typeof p.resetToken === 'string' && p.resetToken.length >= 20 && p.resetToken.length < 200, 'Enlace inválido.');
+    const cache = CacheService.getScriptCache(), key = 'reset:' + hmac_(p.resetToken), raw = cache.get(key);
+    require_(raw, 'El enlace venció o ya se usó. Solicita uno nuevo.');
+    const s = JSON.parse(raw), db = read_(), u = byId_(db.users, s.uid);
+    require_(u.active === true && Number(u.version) === s.version, 'El enlace ya no es válido. Solicita uno nuevo.');
+    u.salt = salt_(p.salt);
+    u.verifier = hmac_('password:' + proof_(p.proof));
+    u.version = Number(u.version) + 1; // Cierra las sesiones abiertas.
+    audit_(db, u, 'resetPassword', 'Contraseña restablecida por correo');
+    commit_(db);
+    cache.remove(key);
+    return {ok: true, data: true};
+  } catch (e) {
+    return {ok: false, error: e.message || 'No se pudo restablecer la contraseña.'};
+  } finally {
+    if (lock.hasLock()) lock.releaseLock();
+  }
 }
