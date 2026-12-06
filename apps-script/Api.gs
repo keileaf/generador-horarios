@@ -26,6 +26,7 @@ function doPost(e) {
     else if (action === 'resetRequest') out = resetRequest_(p);
     else if (action === 'resetConfirm') out = resetConfirm_(p);
     else if (action === 'recolorSubjects') out = recolorSubjects_(p);
+    else if (action === 'saveSubjects') out = saveSubjects_(p);
     else out = api(action, p);
   } catch (err) {
     out = {ok: false, error: 'Solicitud inválida.'};
@@ -131,6 +132,30 @@ function recolorSubjects_(p) {
     return {ok: true, data: n};
   } catch (e) {
     return {ok: false, error: e.message || 'No se pudieron cambiar los colores.'};
+  } finally {
+    if (lock.hasLock()) lock.releaseLock();
+  }
+}
+
+/** Crea la misma materia en varios grupos en una sola operación: se guardan todas o ninguna. */
+function saveSubjects_(p) {
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(30000);
+    const db = read_(), u = auth_(db, p.token);
+    permit_(u, 'catalogs');
+    require_(Number(p.revision) === revision_(db), 'Otra persona modificó los datos. Actualiza y vuelve a intentarlo.');
+    require_(Array.isArray(p.records) && p.records.length > 0 && p.records.length <= 60, 'Lista de materias inválida.');
+    p.records.forEach(r => {
+      require_(r && typeof r === 'object' && !r.id, 'Solo se pueden crear materias nuevas.');
+      saveCatalog_(db, 'subjects', r);
+    });
+    validate_(db);
+    audit_(db, u, 'saveSubjects', 'Materia ' + String(p.records[0].name).slice(0, 60) + ' en ' + p.records.length + ' grupos');
+    commit_(db);
+    return {ok: true, data: p.records.length};
+  } catch (e) {
+    return {ok: false, error: e.message || 'No se pudieron guardar las materias.'};
   } finally {
     if (lock.hasLock()) lock.releaseLock();
   }
