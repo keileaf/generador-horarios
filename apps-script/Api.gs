@@ -25,6 +25,7 @@ function doPost(e) {
     if (API_HTTP_BLOCKED_.indexOf(action) >= 0) out = {ok: false, error: 'Operación no disponible desde la web.'};
     else if (action === 'resetRequest') out = resetRequest_(p);
     else if (action === 'resetConfirm') out = resetConfirm_(p);
+    else if (action === 'recolorSubjects') out = recolorSubjects_(p);
     else out = api(action, p);
   } catch (err) {
     out = {ok: false, error: 'Solicitud inválida.'};
@@ -98,6 +99,38 @@ function resetConfirm_(p) {
     return {ok: true, data: true};
   } catch (e) {
     return {ok: false, error: e.message || 'No se pudo restablecer la contraseña.'};
+  } finally {
+    if (lock.hasLock()) lock.releaseLock();
+  }
+}
+
+/** Paleta de tonos claros para materias (el naranja #ffe0b2 queda para las horas de apoyo). */
+const SUBJECT_PALETTE_ = ['#bbdefb', '#c8e6c9', '#f8bbd0', '#fff59d', '#d1c4e9', '#b2ebf2', '#ffccbc', '#dcedc8', '#e1bee7', '#b2dfdb', '#f0f4c3', '#cfd8dc', '#ffcdd2'];
+
+/** Asigna colores distintos y al azar a las materias de cada grupo del periodo, en una sola operación. */
+function recolorSubjects_(p) {
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(30000);
+    const db = read_(), u = auth_(db, p.token);
+    permit_(u, 'catalogs');
+    require_(Number(p.revision) === revision_(db), 'Otra persona modificó los datos. Actualiza y vuelve a intentarlo.');
+    const period = String(p.semester_id);
+    byId_(db.semesters, period);
+    let n = 0;
+    db.groups.filter(g => g.semester_id === period).forEach(g => {
+      const palette = SUBJECT_PALETTE_.slice();
+      for (let i = palette.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = palette[i]; palette[i] = palette[j]; palette[j] = t; }
+      db.subjects.filter(s => s.group_id === g.id)
+        .sort((a, b) => String(a.name).localeCompare(String(b.name), 'es'))
+        .forEach((s, i) => { s.color = palette[i % palette.length]; n++; });
+    });
+    validate_(db);
+    audit_(db, u, 'recolor', 'Colores distintos por grupo: ' + n + ' materias');
+    commit_(db);
+    return {ok: true, data: n};
+  } catch (e) {
+    return {ok: false, error: e.message || 'No se pudieron cambiar los colores.'};
   } finally {
     if (lock.hasLock()) lock.releaseLock();
   }
