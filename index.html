@@ -104,6 +104,21 @@ nav button.active{color:var(--blue);border-bottom-color:var(--rojo)}
  .schedule td,.schedule th,.schedule button,.report-cell-content{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
 </style>
+<style>
+/* Vista del docente encima del horario del grupo */
+.schedule td.tv{position:relative}
+.schedule td.tv::before{content:"";position:absolute;inset:2px;border-radius:7px;pointer-events:none;z-index:1}
+.schedule td.tv-free::before{background:rgba(46,160,90,.30);box-shadow:inset 0 0 0 2px rgba(46,160,90,.85)}
+.schedule td.tv-avail::before{background:rgba(0,188,212,.24);box-shadow:inset 0 0 0 2px rgba(0,151,167,.7)}
+.schedule td.tv-busy::before{background:rgba(85,90,95,.42)}
+.schedule td.tv-off::before{background:repeating-linear-gradient(135deg,rgba(120,120,120,.30) 0 6px,rgba(255,255,255,.15) 6px 12px)}
+.schedule td.tv[data-tv]:not([data-tv=""])::after{content:attr(data-tv);position:absolute;top:5px;right:5px;max-width:calc(100% - 10px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;z-index:2;pointer-events:none;font-size:10.5px;font-weight:700;line-height:1.3;padding:1px 6px;border-radius:9px;background:rgba(255,255,255,.92);color:#333;box-shadow:0 1px 2px rgba(0,0,0,.15)}
+.schedule td.tv-free::after{color:#17602f!important}.schedule td.tv-avail::after{color:#00636e!important}
+#tvLegend{position:fixed;left:50%;top:10px;transform:translateX(-50%);z-index:50;background:#fff;border:1px solid #cfd8e0;border-radius:12px;box-shadow:0 6px 22px rgba(20,40,70,.18);padding:8px 14px;font-size:12.5px;display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;max-width:calc(100vw - 24px)}
+#tvLegend b{color:var(--navy,#1b3260)}#tvLegend i{display:inline-block;width:14px;height:14px;border-radius:4px;vertical-align:-3px;margin-right:5px}
+#tvLegend .lf{background:rgba(46,160,90,.45);box-shadow:inset 0 0 0 2px rgba(46,160,90,.85)}#tvLegend .la{background:rgba(0,188,212,.35)}#tvLegend .lb{background:rgba(85,90,95,.5)}#tvLegend .lo{background:repeating-linear-gradient(135deg,rgba(120,120,120,.5) 0 3px,#fff 3px 6px)}
+@media print{#tvLegend{display:none!important}.schedule td.tv::before,.schedule td.tv::after{display:none!important}}
+</style>
 </head>
 <body>
 <div id="busy" hidden role="progressbar" aria-label="Procesando"></div>
@@ -143,7 +158,7 @@ $('loginForm').addEventListener('submit',async e=>{e.preventDefault();const b=e.
 async function tryResumeSession(){const saved=rememberedToken();if(!saved)return;token=saved;$('rememberSession').checked=true;try{await reload();$('loginView').hidden=true;$('app').hidden=false;}catch(e){token='';rememberToken('');$('rememberSession').checked=false;}}
 function applyState(s){state=s;if(!state.semesters.some(x=>x.id===period))period=state.semesters[0]?.id||'';$('accountName').textContent=state.user.name;$('usersNav').hidden=!admin();$('backupNav').hidden=!admin()&&!can('export');render();}
 async function reload(){applyState(await rpc('data'));}
-function render(){document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('active',b.dataset.nav===view));if(view==='schedule')renderSchedule();if(view==='views')renderViews();if(view==='catalogs')renderCatalog();if(view==='users')renderUsers();if(view==='backup')renderBackup();}
+function render(){const _lg=$('tvLegend');if(_lg)_lg.remove();document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('active',b.dataset.nav===view));if(view==='schedule')renderSchedule();if(view==='views')renderViews();if(view==='catalogs')renderCatalog();if(view==='users')renderUsers();if(view==='backup')renderBackup();}
 function periodControl(){return `<label>Periodo<select id="periodSelect">${opts(state.semesters,period)}</select></label>`;}
 function available(t,day,s){const a=t?.availability?.[day];if(!a)return true;if(!a.enabled)return false;if(a.slots)return a.slots.map(String).includes(s.id);if(a.start&&a.end)return s.start_time>=a.start.slice(0,5)&&s.end_time<=a.end.slice(0,5);return true;}
 function relevantSubjects(){return state.subjects.filter(s=>mode==='group'?s.group_id===selected:s.teacher_id===selected);}
@@ -292,6 +307,33 @@ function passwordDialog(){openModal('Cambiar mi contraseña',`<div class="stack"
 function renderBackup(){$('content').innerHTML=`<div class="toolbar"><div><h1>Datos y respaldo</h1><p class="muted">Conserva una copia y traslada tus registros anteriores.</p></div></div><div class="form-grid"><section class="panel"><h2>Exportar datos</h2><p>Descarga periodos, docentes, grupos, materias, disponibilidades, horarios y apoyos.</p><p class="muted">El respaldo JSON no incluye cuentas, contraseñas ni sesiones.</p>${can('export')?'<button class="primary" data-action="export">Descargar respaldo JSON</button>':''}</section>${admin()?`<section class="panel"><h2>Importar desde XAMPP</h2><ol class="checklist"><li>Ejecuta el archivo <b>exportar_xampp.php</b> incluido en el paquete.</li><li>Selecciona aquí el JSON exportado.</li><li>Revisa el resumen y confirma la importación.</li></ol><label>Archivo de datos<input type="file" id="importFile" accept=".json,application/json"></label><p><small>La importación requiere catálogos vacíos. Si encuentra conflictos, no guarda cambios.</small></p><button data-action="import">Revisar archivo</button></section>`:''}</div>`;}
 function setPrintVars(){if(!state)return;const ss=slots(),n=Math.max(1,ss.length),r=ss.filter((x,i)=>i&&ss[i-1].end_time<x.start_time).length;const cols=view==='views'&&reportMode==='day'?Math.max(1,scoped('groups').length):5;const row=Math.max(8,Math.min(22,(158-4*r)/n));const font=cols<=6?8.5:cols<=9?7.5:cols<=12?6.5:5.8;document.documentElement.style.setProperty('--prow',row.toFixed(1)+'mm');document.documentElement.style.setProperty('--pfont',font+'pt');}
 window.addEventListener('beforeprint',setPrintVars);
+function paintTeacher(subId){
+ document.querySelectorAll('.schedule td.tv').forEach(td=>{td.classList.remove('tv','tv-free','tv-avail','tv-busy','tv-off');td.removeAttribute('data-tv');});
+ const old=$('tvLegend');const sub=subId&&find('subjects',subId);
+ if(!sub||view!=='schedule'||mode!=='group'||proposal){if(old)old.remove();return;}
+ const t=find('teachers',sub.teacher_id),ss=slots();
+ document.querySelectorAll('.schedule td[data-drop-day]').forEach(td=>{
+  const day=Number(td.dataset.dropDay),slot=ss.find(x=>x.id===td.dataset.dropSlot);if(!slot)return;
+  const other=state.schedules.find(r=>Number(r.day_of_week)===day&&r.time_slot_id===slot.id&&find('subjects',r.subject_id)?.teacher_id===sub.teacher_id);
+  const sup=state.teacher_support_hours.find(r=>r.teacher_id===sub.teacher_id&&Number(r.day_of_week)===day&&r.time_slot_id===slot.id);
+  let cls,label='';
+  if(other){const os=find('subjects',other.subject_id);cls='tv-busy';label=os.group_id===selected?'':name('groups',os.group_id)+' · '+os.name;}
+  else if(sup){cls='tv-busy';label='Apoyo · '+sup.label;}
+  else if(!available(t,day,slot)){cls='tv-off';label='No disponible';}
+  else if(!td.dataset.dropRow&&!placeBlock(sub,day,slot)){cls='tv-free';label='Libre';}
+  else{cls='tv-avail';}
+  td.classList.add('tv',cls);td.setAttribute('data-tv',label);
+ });
+ const lg=old||document.createElement('div');lg.id='tvLegend';lg.className='no-print';
+ lg.innerHTML=`<b>Horario de ${esc(t?.name||'docente')}</b><span><i class="lf"></i>Puede ir aquí</span><span><i class="la"></i>Docente libre (celda ocupada o regla de la materia)</span><span><i class="lb"></i>Docente ocupado</span><span><i class="lo"></i>Docente no disponible</span>`;
+ if(!old)document.body.appendChild(lg);
+}
+let tvHover='',tvDrag='';
+function repaintTeacher(){paintTeacher(tvDrag||tvHover||armed);}
+const _renderScheduleBase=renderSchedule;renderSchedule=function(){_renderScheduleBase.apply(this,arguments);repaintTeacher();};
+document.addEventListener('mouseover',e=>{const c=e.target.closest&&e.target.closest('.subject[data-subject]');const id=c?c.dataset.subject:'';if(id!==tvHover){tvHover=id;if(!tvDrag)repaintTeacher();}});
+document.addEventListener('dragend',()=>{tvDrag='';tvHover='';repaintTeacher();});
+document.addEventListener('drop',()=>{tvDrag='';setTimeout(repaintTeacher,0);},true);
 function download(name,text,type){const url=URL.createObjectURL(new Blob([text],{type})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 async function importDialog(){const f=$('importFile').files[0];if(!f)throw Error('Selecciona el archivo JSON.');if(f.size>4500000)throw Error('El archivo supera 4.5 MB.');const payload=JSON.parse(await f.text()),tables=['semesters','teachers','groups','time_slots','subjects','schedules','teacher_support_hours'];if(!['school-scheduler-mysql-v1','horarios-google-v1'].includes(payload.format)||!tables.every(t=>Array.isArray(payload[t])))throw Error('Archivo no reconocido. Usa el exportador incluido.');openModal('Confirmar importación',`<p>Se conservarán los identificadores y las relaciones del proyecto anterior. No se importan usuarios de otros sistemas.</p><ul>${tables.map(t=>`<li>${esc(NAMES[t]||({schedules:'Clases asignadas',teacher_support_hours:'Horas de apoyo'})[t])}: <b>${payload[t].length}</b></li>`).join('')}</ul><p>Si los datos actuales no están vacíos o hay conflictos, el sistema rechazará la operación completa.</p>`,async()=>{await rpc('import',{payload,confirm:'IMPORTAR'});await reload();toast('Registros importados.');},'Importar registros');}
 function exportCsv(){const subjects=relevantSubjects(),ids=new Set(subjects.map(s=>s.id)),records=[['Periodo','Vista','Nombre','Día','Inicio','Fin','Materia / actividad','Docente','Grupo']];scheduleRows().filter(r=>ids.has(r.subject_id)).forEach(r=>{const s=find('subjects',r.subject_id),slot=find('time_slots',r.time_slot_id);records.push([name('semesters',period),mode==='group'?'Grupo':'Docente',name(mode==='group'?'groups':'teachers',selected),DAYS[r.day_of_week],slot.start_time,slot.end_time,s.name,name('teachers',s.teacher_id),name('groups',s.group_id)]);});if(mode==='teacher')state.teacher_support_hours.filter(r=>r.teacher_id===selected).forEach(r=>{const s=find('time_slots',r.time_slot_id);records.push([name('semesters',period),'Docente',name('teachers',selected),DAYS[r.day_of_week],s.start_time,s.end_time,r.label,name('teachers',selected),'Apoyo']);});const cell=v=>{let s=String(v??'');if(/^(?:\s*[=+@-]|[\t\r])/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};download('horario'+(proposal?'_propuesta':'')+'.csv','\uFEFF'+records.map(r=>r.map(cell).join(',')).join('\r\n'),'text/csv;charset=utf-8');}
@@ -307,7 +349,7 @@ document.addEventListener('input',e=>{if(e.target.id==='subjectSearch'){subjectQ
 document.addEventListener('change',e=>{if(e.target.id==='subjectView'){subjectView=e.target.value;renderSubjects();}});
 document.addEventListener('click',e=>{const card=e.target.closest&&e.target.closest('.subject[data-subject][tabindex]');if(!card||view!=='schedule'||mode!=='group'||proposal||!can('schedule'))return;armed=armed===card.dataset.subject?'':card.dataset.subject;renderSchedule();if(armed)toast('Haz clic en las celdas verdes para colocar «'+name('subjects',armed)+'». Vuelve a hacer clic en la materia o presiona Esc para terminar.');});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&armed&&!$('modal').open){armed='';if(view==='schedule')renderSchedule();}if((e.key==='Enter'||e.key===' ')&&e.target.matches&&e.target.matches('.subject[tabindex]')){e.preventDefault();e.target.click();}});
-document.addEventListener('dragstart',e=>{const card=e.target.closest('[data-subject]');if(card&&can('schedule')&&!proposal)e.dataTransfer.setData('text/plain',card.dataset.subject);});
+document.addEventListener('dragstart',e=>{const card=e.target.closest('[data-subject]');if(card&&can('schedule')&&!proposal){e.dataTransfer.setData('text/plain',card.dataset.subject);tvDrag=card.dataset.subject;repaintTeacher();}});
 document.addEventListener('dragover',e=>{if(e.target.closest('[data-drop-day]')&&can('schedule')&&!proposal&&mode==='group')e.preventDefault();});
 document.addEventListener('drop',e=>{const td=e.target.closest('[data-drop-day]');if(!td||!can('schedule')||proposal||mode!=='group')return;e.preventDefault();const id=e.dataTransfer.getData('text/plain');if(!relevantSubjects().some(s=>s.id===id))return;if(td.dataset.dropRow&&!confirm('¿Reemplazar la clase de esta celda?'))return;run(()=>place(id,Number(td.dataset.dropDay),td.dataset.dropSlot,td.dataset.dropRow));});
 function forgotDialog(){openModal('Restablecer contraseña',`<p>Escribe tu usuario. Si la cuenta tiene un correo registrado, te enviaremos un enlace para crear una contraseña nueva. El enlace vence en 30 minutos.</p>${input('username','Usuario',$('loginUsername').value.trim(),'text','required maxlength="40" autocomplete="username"')}`,async fd=>{await rpc('resetRequest',{username:String(fd.get('username')).trim().toLowerCase()});toast('Si el usuario existe y tiene correo registrado, recibirás un enlace en unos minutos. Revisa también la carpeta de spam.');},'Enviar enlace');}
